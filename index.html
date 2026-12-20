@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ApexTimer — Speedcubing Timer & 4P Race</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #0b0d14;
+      font-family: system-ui, -apple-system, sans-serif;
+      color: #f1f5f9;
+    }
+    canvas { display: block; }
+
+    #mp-toggle {
+      position: fixed; top: 18px; right: 18px; z-index: 20;
+      padding: 8px 14px; border-radius: 8px;
+      border: 1.5px solid #2e374e; background: #151a28;
+      color: #f1f5f9; font-weight: 700; font-size: 13px;
+      cursor: pointer; transition: 0.15s;
+    }
+    #mp-toggle:hover { background: #1e293b; border-color: #38bdf8; }
+    #mp-toggle.live { border-color: #4ade80; color: #4ade80; }
+
+    #mp-panel {
+      position: fixed; top: 64px; right: 18px; width: 268px;
+      background: rgba(15, 18, 27, 0.96);
+      border: 1px solid #1e2538; border-radius: 12px;
+      padding: 14px; z-index: 20;
+      display: none; flex-direction: column; gap: 10px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    #mp-panel.open { display: flex; }
+    #mp-panel h3 { font-size: 12px; letter-spacing: 1.2px; text-transform: uppercase; color: #38bdf8; }
+    .mp-input {
+      width: 100%; padding: 8px 10px; border-radius: 7px;
+      border: 1px solid #2e374e; background: #0b0e16;
+      color: #f1f5f9; font-size: 13px; outline: none;
+    }
+    .mp-input:focus { border-color: #38bdf8; }
+    .mp-row { display: flex; gap: 6px; }
+    .mp-btn {
+      flex: 1; padding: 8px 10px; border-radius: 7px; border: none;
+      background: #38bdf8; color: #0b0d14; font-weight: 700; font-size: 12px; cursor: pointer;
+    }
+    .mp-btn.secondary { background: #1e2538; color: #e2e8f0; border: 1px solid #2e374e; }
+    .mp-btn.danger { background: #ef4444; color: #fff; }
+    #mp-room-badge {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 8px 10px; border-radius: 7px; background: #0b0e16;
+      border: 1px solid #2e374e; font-family: monospace; font-size: 15px; font-weight: 700; color: #4ade80;
+    }
+    #mp-players { display: flex; flex-direction: column; gap: 6px; }
+    .mp-player {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 7px 9px; border-radius: 7px; background: #141926; font-size: 12px;
+    }
+    .mp-status { font-family: monospace; font-weight: 700; font-size: 12px; }
+    .st-idle { color: #64748b; }
+    .st-inspecting { color: #38bdf8; }
+    .st-solving { color: #facc15; }
+    .st-done { color: #4ade80; }
+    .st-dnf { color: #f87171; }
+    #mp-msg { font-size: 11px; color: #94a3b8; min-height: 14px; }
+    body.focus-mode #mp-toggle, body.focus-mode #mp-panel { opacity: 0.08; pointer-events: none; }
+  </style>
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <button id="mp-toggle">RACE (4P)</button>
+  <div id="mp-panel">
+    <h3>4-Player Online Race</h3>
+    <div id="mp-lobby">
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <input id="mp-name" class="mp-input" maxlength="14" placeholder="Your nickname" value="Cuber" />
+        <button id="mp-host-btn" class="mp-btn">Host New Party</button>
+        <div class="mp-row">
+          <input id="mp-code-input" class="mp-input" maxlength="4" placeholder="CODE" style="text-transform:uppercase;font-family:monospace;text-align:center;" />
+          <button id="mp-join-btn" class="mp-btn secondary">Join</button>
+        </div>
+      </div>
+    </div>
+    <div id="mp-room" style="display:none;flex-direction:column;gap:8px;">
+      <div id="mp-room-badge">
+        <span id="mp-code-label">----</span>
+        <span id="mp-count" style="font-size:11px;color:#94a3b8;">1/4</span>
+      </div>
+      <div id="mp-players"></div>
+      <div class="mp-row">
+        <button id="mp-next-btn" class="mp-btn" style="display:none;">Next Round</button>
+        <button id="mp-leave-btn" class="mp-btn danger">Leave</button>
+      </div>
+    </div>
+    <div id="mp-msg"></div>
+  </div>
+
+  <script type="module">
+    import { Application, Text, Graphics, Container } from 'https://cdn.jsdelivr.net/npm/pixi.js@8/dist/pixi.min.mjs';
+
+    const app = new Application();
+    await app.init({ background: '#0b0d14', resizeTo: window, antialias: true });
+    document.body.appendChild(app.canvas);
+
+    const EVENTS = ['3x3', '2x2', '4x4', '5x5', '6x6', '7x7', 'Pyra', 'Mega', 'Skewb', 'Sq-1', 'Clock'];
+    const STORAGE_KEY = 'pixi_cuber_timer_v3';
+    let currentEvent = '3x3', currentSessionIdx = 0, menuOpen = null;
+
+    let eventData = {};
+    function createEmptyData() {
+      const d = {};
+      for (const ev of EVENTS) d[ev] = { sessions: [{ name: 'Session 1', solves: [] }] };
+      return d;
+    }
+    try {
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+      eventData = createEmptyData();
+      for (const ev of EVENTS) {
+        if (Array.isArray(parsed[ev]?.sessions) && parsed[ev].sessions.length > 0) eventData[ev].sessions = parsed[ev].sessions;
+      }
+    } catch { eventData = createEmptyData(); }
+    function saveData() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(eventData)); } catch {} }
+    function getCurrentSession() {
+      const list = eventData[currentEvent].sessions;
+      if (currentSessionIdx >= list.length) currentSessionIdx = 0;
+      return list[currentSessionIdx];
+    }
+
+    let state = 'idle', startTime = 0, holdStart = 0, inspectionStart = 0, inspectionPenalty = 'none';
+    let justStopped = false, currentScramble = '', copyToastTimer = 0, scrollY = 0;
+    const HOLD_DELAY = 300, PANEL_W = 264, ROW_H = 30, LIST_TOP = 132, GRAPH_H = 128;
+
+    const rand = (n) => Math.floor(Math.random() * n);
+    const pick = (arr) => arr[rand(arr.length)];
+
+    function genCubeScramble(faces, length) {
+      const mods = ['', "'", '2'], out = [];
+      let last = -1, secondLast = -1;
+      for (let i = 0; i < length; i++) {
+        let f;
+        do { f = rand(faces.length); } while (f === last || (Math.floor(f / 2) === Math.floor(last / 2) && f === secondLast));
+        secondLast = last; last = f;
+        out.push(faces[f] + pick(mods));
+      }
+      return out.join(' ');
+    }
+    function genPyraminx() {
+      const moves = ['U', 'L', 'R', 'B'], tips = ['u', 'l', 'r', 'b'], out = [];
+      let last = -1;
+      for (let i = 0; i < 11; i++) { let f; do { f = rand(moves.length); } while (f === last); last = f; out.push(moves[f] + pick(['', "'"])); }
+      for (const t of tips) { const m = pick(['', "'", 'skip']); if (m !== 'skip') out.push(t + m); }
+      return out.join(' ');
+    }
+    function genMegaminx() {
+      const lines = [];
+      for (let row = 0; row < 7; row++) {
+        const line = [];
+        for (let col = 0; col < 5; col++) { line.push('R' + pick(['++', '--'])); line.push('D' + pick(['++', '--'])); }
+        line.push('U' + pick(['', "'"]));
+        lines.push(line.join(' '));
+      }
+      return lines.join('\n');
+    }
+    function genSquare1() {
+      const out = [];
+      for (let i = 0; i < 12; i++) {
+        let top, bot;
+        do { top = rand(12) - 5; bot = rand(12) - 5; } while (top === 0 && bot === 0);
+        out.push(`(${top},${bot})`);
+      }
+      return out.join(' / ') + ' /';
+    }
+    function genClock() {
+      const pins1 = ['UR', 'DR', 'DL', 'UL', 'U', 'R', 'D', 'L', 'ALL'], pins2 = ['U', 'R', 'D', 'L', 'ALL'];
+      const tick = () => { const v = rand(12) - 5; return v >= 0 ? `${v}+` : `${Math.abs(v)}-`; };
+      const finalPins = ['UR', 'DR', 'DL', 'UL'].filter(() => Math.random() > 0.5).join(' ');
+      return `${pins1.map((p) => p + tick()).join(' ')} y2 ${pins2.map((p) => p + tick()).join(' ')}` + (finalPins ? ` ${finalPins}` : '');
+    }
+    function generateScramble(event) {
+      switch (event) {
+        case '2x2': return genCubeScramble(['R', 'U', 'F'], 11);
+        case '3x3': return genCubeScramble(['U', 'D', 'R', 'L', 'F', 'B'], 20);
+        case '4x4': return genCubeScramble(['U', 'D', 'R', 'L', 'F', 'B', 'Uw', 'Rw', 'Fw'], 40);
+        case '5x5': return genCubeScramble(['U', 'D', 'R', 'L', 'F', 'B', 'Uw', 'Dw', 'Rw', 'Lw', 'Fw', 'Bw'], 60);
+        case '6x6': return genCubeScramble(['U', 'D', 'R', 'L', 'F', 'B', 'Uw', 'Dw', 'Rw', 'Lw', 'Fw', 'Bw', '3Uw', '3Rw', '3Fw'], 80);
+        case '7x7': return genCubeScramble(['U', 'D', 'R', 'L', 'F', 'B', 'Uw', 'Dw', 'Rw', 'Lw', 'Fw', 'Bw', '3Uw', '3Dw', '3Rw', '3Lw', '3Fw', '3Bw'], 100);
+        case 'Pyra': return genPyraminx();
+        case 'Mega': return genMegaminx();
+        case 'Skewb': return genCubeScramble(['U', 'L', 'R', 'B'], 11);
+        case 'Sq-1': return genSquare1();
+        case 'Clock': return genClock();
+        default: return '';
+      }
+    }
+
+    const FACE_COLORS = { U: 0xf8fafc, D: 0xfacc15, F: 0x22c55e, B: 0x3b82f6, L: 0xf97316, R: 0xef4444 };
+    function createSolvedCube(n) {
+      const c = {};
+      for (const f of ['U', 'D', 'F', 'B', 'L', 'R']) c[f] = Array.from({ length: n * n }, () => f);
+      return c;
+    }
+    function rotateFaceCW(arr, n) {
+      const res = new Array(n * n);
+      for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) res[col * n + (n - 1 - r)] = arr[r * n + col];
+      return res;
+    }
+    function applyMoveCW(cube, face, n) {
+      cube[face] = rotateFaceCW(cube[face], n);
+      const last = n - 1;
+      const getRow = (f, r) => Array.from({ length: n }, (_, i) => cube[f][r * n + i]);
+      const setRow = (f, r, vals) => vals.forEach((v, i) => (cube[f][r * n + i] = v));
+      const getCol = (f, col) => Array.from({ length: n }, (_, i) => cube[f][i * n + col]);
+      const setCol = (f, col, vals) => vals.forEach((v, i) => (cube[f][i * n + col] = v));
+      if (face === 'U') { const t = getRow('F', 0); setRow('F', 0, getRow('R', 0)); setRow('R', 0, getRow('B', 0)); setRow('B', 0, getRow('L', 0)); setRow('L', 0, t); }
+      else if (face === 'D') { const t = getRow('F', last); setRow('F', last, getRow('L', last)); setRow('L', last, getRow('B', last)); setRow('B', last, getRow('R', last)); setRow('R', last, t); }
+      else if (face === 'R') { const t = getCol('U', last); setCol('U', last, getCol('F', last)); setCol('F', last, getCol('D', last)); setCol('D', last, getCol('B', 0).reverse()); setCol('B', 0, t.reverse()); }
+      else if (face === 'L') { const t = getCol('U', 0); setCol('U', 0, getCol('B', last).reverse()); setCol('B', last, getCol('D', 0).reverse()); setCol('D', 0, getCol('F', 0)); setCol('F', 0, t); }
+      else if (face === 'F') { const t = getRow('U', last); setRow('U', last, getCol('L', last).reverse()); setCol('L', last, getRow('D', 0)); setRow('D', 0, getCol('R', 0).reverse()); setCol('R', 0, t); }
+      else if (face === 'B') { const t = getRow('U', 0); setRow('U', 0, getCol('R', last)); setCol('R', last, getRow('D', last).reverse()); setCol('D', last, getCol('L', 0)); setCol('L', 0, t.reverse()); }
+    }
+    function applyScrambleToCube(scrambleStr, n) {
+      const cube = createSolvedCube(n);
+      for (const tok of scrambleStr.trim().split(/\s+/).filter(Boolean)) {
+        const face = tok[0]; if (!cube[face]) continue;
+        const times = tok.slice(1) === '2' ? 2 : tok.slice(1) === "'" ? 3 : 1;
+        for (let t = 0; t < times; t++) applyMoveCW(cube, face, n);
+      }
+      return cube;
+    }
+
+    function formatMs(ms) {
+      if (!Number.isFinite(ms)) return 'DNF';
+      const s = ms / 1000;
+      return s >= 60 ? `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, '0')}` : s.toFixed(2);
+    }
+    function getEffectiveTime(solve) { return solve.penalty === 'dnf' ? Infinity : solve.penalty === 'plus2' ? solve.time + 2000 : solve.time; }
+    function formatSolve(solve) { return solve.penalty === 'dnf' ? 'DNF' : solve.penalty === 'plus2' ? `${formatMs(getEffectiveTime(solve))}+` : formatMs(getEffectiveTime(solve)); }
+    function calcAverageMs(solves, n) {
+      if (solves.length < n) return null;
+      const slice = solves.slice(-n).map(getEffectiveTime).sort((a, b) => a - b);
+      const trim = Math.max(1, Math.ceil(n * 0.05));
+      const trimmed = slice.slice(trim, n - trim);
+      return trimmed.includes(Infinity) ? Infinity : trimmed.reduce((a, b) => a + b, 0) / trimmed.length;
+    }
+    function formatAvg(solves, n) { const ms = calcAverageMs(solves, n); return ms === null ? '--' : formatMs(ms); }
+    function getBestAndWorst(solves) {
+      const valid = solves.map(getEffectiveTime).filter((t) => Number.isFinite(t));
+      if (valid.length === 0) return { best: '--', worst: '--', bestMs: Infinity };
+      const bestMs = Math.min(...valid);
+      return { best: formatMs(bestMs), worst: solves.some((s) => s.penalty === 'dnf') ? 'DNF' : formatMs(Math.max(...valid)), bestMs };
+    }
+
+    function exportJSON() {
+      const blob = new Blob([JSON.stringify(eventData, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href = url; a.download = `apextimer-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
+      showToast('Backup exported!');
+    }
+    function importJSON() {
+      const input = document.createElement('input'); input.type = 'file'; input.accept = '.json,application/json';
+      input.onchange = (e) => {
+        const file = e.target.files?.[0]; if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result));
+            for (const ev of EVENTS) if (Array.isArray(parsed[ev]?.sessions) && parsed[ev].sessions.length > 0) eventData[ev].sessions = parsed[ev].sessions;
+            currentSessionIdx = 0; saveData(); updateStatsUI(); renderSidePanel(); renderDropdowns(); showToast('Backup imported!');
+          } catch { showToast('Invalid JSON file', '#f87171'); }
+        };
+        reader.readAsText(file);
+      };
+      input.click();
+    }
+    function showToast(msg, color = '#4ade80') { copyToastTimer = 2.0; statusText.text = msg; statusText.style.fill = color; }
+
+    const bgGrid = new Graphics(); app.stage.addChild(bgGrid);
+    function drawBgGrid() {
+      bgGrid.clear();
+      for (let x = PANEL_W; x < app.screen.width; x += 44) bgGrid.moveTo(x, 0).lineTo(x, app.screen.height);
+      for (let y = 0; y < app.screen.height; y += 44) bgGrid.moveTo(PANEL_W, y).lineTo(app.screen.width, y);
+      bgGrid.stroke({ width: 1, color: 0x1e2538, alpha: 0.25 });
+    }
+
+    const leftPanel = new Container(); app.stage.addChild(leftPanel);
+    const panelBg = new Graphics(); leftPanel.addChild(panelBg);
+    const panelTitle = new Text({ text: '3x3', style: { fontFamily: 'sans-serif', fontSize: 13, fontWeight: 'bold', fill: '#38bdf8', letterSpacing: 1 } });
+    panelTitle.position.set(14, 15); leftPanel.addChild(panelTitle);
+    const panelStatsText = new Text({ text: '', style: { fontFamily: 'monospace', fontSize: 12, fill: '#cbd5e1', lineHeight: 20 } });
+    panelStatsText.position.set(14, 44); leftPanel.addChild(panelStatsText);
+    const listDivider = new Graphics(); leftPanel.addChild(listDivider);
+    const listMask = new Graphics(); leftPanel.addChild(listMask);
+    const listContainer = new Container(); listContainer.mask = listMask; leftPanel.addChild(listContainer);
+    const scrollBar = new Graphics(); leftPanel.addChild(scrollBar);
+    const graphBox = new Container(); leftPanel.addChild(graphBox);
+    const graphBg = new Graphics(), graphLines = new Graphics();
+    const graphLabel = new Text({ text: 'TREND', style: { fontFamily: 'sans-serif', fontSize: 10, fontWeight: 'bold', fill: '#64748b', letterSpacing: 1 } });
+    graphLabel.position.set(14, 8); graphBox.addChild(graphBg, graphLines, graphLabel);
+
+    function makeSmallTopBtn(label, x, y, w, onClick) {
+      const btn = new Container(); btn.position.set(x, y); btn.eventMode = 'static'; btn.cursor = 'pointer';
+      const bg = new Graphics();
+      const paint = (h) => bg.clear().roundRect(0, 0, w, 22, 5).fill(h ? 0x2b344d : 0x1a2030).stroke({ width: 1, color: 0x2e374e });
+      paint(false);
+      const txt = new Text({ text: label, style: { fontFamily: 'sans-serif', fontSize: 10, fontWeight: 'bold', fill: '#cbd5e1' } });
+      txt.anchor.set(0.5); txt.position.set(w / 2, 11); btn.addChild(bg, txt);
+      btn.on('pointerover', () => paint(true)); btn.on('pointerout', () => paint(false));
+      btn.on('pointerdown', (e) => { e.stopPropagation(); onClick(); });
+      return btn;
+    }
+    leftPanel.addChild(makeSmallTopBtn('EXP', PANEL_W - 86, 12, 36, exportJSON));
+    leftPanel.addChild(makeSmallTopBtn('IMP', PANEL_W - 46, 12, 36, importJSON));
+
+    function getListViewH() { return Math.max(40, app.screen.height - LIST_TOP - GRAPH_H - 12); }
+    function updateScrollbar() {
+      scrollBar.clear();
+      const viewH = getListViewH(), contentH = getCurrentSession().solves.length * ROW_H;
+      if (contentH <= viewH) return;
+      const barH = Math.max(24, (viewH / contentH) * viewH);
+      scrollBar.roundRect(PANEL_W - 6, LIST_TOP + (scrollY / (contentH - viewH)) * (viewH - barH), 3, barH, 2).fill({ color: 0x38bdf8, alpha: 0.45 });
+    }
+    function clampScroll() {
+      const maxScroll = Math.max(0, getCurrentSession().solves.length * ROW_H - getListViewH());
+      scrollY = Math.max(0, Math.min(scrollY, maxScroll));
+      listContainer.y = LIST_TOP - scrollY; updateScrollbar();
+    }
+    function renderGraph() {
+      const w = PANEL_W - 24, h = GRAPH_H - 36, ox = 12, oy = 26;
+      graphBg.clear().moveTo(0, 0).lineTo(PANEL_W, 0).stroke({ width: 1, color: 0x1e2538 }).roundRect(ox, oy, w, h, 6).fill(0x0b0e16);
+      graphLines.clear();
+      const recent = getCurrentSession().solves.slice(-100);
+      const times = recent.map(getEffectiveTime).filter((t) => Number.isFinite(t));
+      if (times.length < 2) { graphLabel.text = 'TREND (Need 2+ solves)'; return; }
+      graphLabel.text = `TREND (${times.length} solves • Gold = Ao5)`;
+      const minT = Math.min(...times), span = Math.max(500, Math.max(...times) - minT);
+      const toX = (i) => ox + 4 + (i / Math.max(1, recent.length - 1)) * (w - 8);
+      const toY = (ms) => oy + h - 6 - ((ms - minT) / span) * (h - 12);
+      let s = false;
+      for (let i = 0; i < recent.length; i++) {
+        const t = getEffectiveTime(recent[i]); if (!Number.isFinite(t)) continue;
+        if (!s) { graphLines.moveTo(toX(i), toY(t)); s = true; } else graphLines.lineTo(toX(i), toY(t));
+      }
+      graphLines.stroke({ width: 1.5, color: 0x38bdf8, alpha: 0.75 });
+      s = false;
+      for (let i = 4; i < recent.length; i++) {
+        const sl = recent.slice(i - 4, i + 1).map(getEffectiveTime).sort((a, b) => a - b).slice(1, 4);
+        if (sl.includes(Infinity)) continue;
+        const ao5 = (sl[0] + sl[1] + sl[2]) / 3;
+        if (!s) { graphLines.moveTo(toX(i), toY(ao5)); s = true; } else graphLines.lineTo(toX(i), toY(ao5));
+      }
+      graphLines.stroke({ width: 2, color: 0xfacc15 });
+    }
+    function makeMiniBtn(label, active, activeColor, x, onClick) {
+      const w = label === 'DNF' ? 32 : 24, btn = new Container();
+      btn.x = x; btn.y = 4; btn.eventMode = 'static'; btn.cursor = 'pointer';
+      const bg = new Graphics();
+      const paint = (h) => bg.clear().roundRect(0, 0, w, 22, 4).fill(active ? activeColor : h ? 0x2b344d : 0x1a2030);
+      paint(false);
+      const txt = new Text({ text: label, style: { fontFamily: 'sans-serif', fontSize: 10, fontWeight: 'bold', fill: active ? '#0b0d14' : '#94a3b8' } });
+      txt.anchor.set(0.5); txt.position.set(w / 2, 11); btn.addChild(bg, txt);
+      btn.on('pointerover', () => paint(true)); btn.on('pointerout', () => paint(false));
+      btn.on('pointerdown', (e) => { e.stopPropagation(); onClick(); });
+      return btn;
+    }
+    function renderSidePanel() {
+      const solves = getCurrentSession().solves, bw = getBestAndWorst(solves);
+      panelTitle.text = `${currentEvent.toUpperCase()} • ${solves.length}`;
+      panelStatsText.text = `Best:  ${bw.best.padEnd(8)} Worst: ${bw.worst}\nAo5:   ${formatAvg(solves, 5).padEnd(8)} Ao12:  ${formatAvg(solves, 12)}\nAo100: ${formatAvg(solves, 100)}`;
+      listContainer.removeChildren();
+      if (solves.length === 0) {
+        const empty = new Text({ text: 'No solves yet.\nPress SPACE to start!', style: { fontFamily: 'sans-serif', fontSize: 12, fill: '#475569', align: 'center', lineHeight: 19 } });
+        empty.anchor.set(0.5, 0); empty.position.set(PANEL_W / 2, 20); listContainer.addChild(empty);
+      } else {
+        for (let i = 0; i < solves.length; i++) {
+          const realIdx = solves.length - 1 - i, solve = solves[realIdx], eff = getEffectiveTime(solve);
+          const isPB = Number.isFinite(eff) && eff === bw.bestMs, isDnf = solve.penalty === 'dnf', isPlus2 = solve.penalty === 'plus2';
+          const row = new Container(); row.y = i * ROW_H;
+          if (i % 2 === 0) row.addChild(new Graphics().rect(0, 0, PANEL_W - 8, ROW_H).fill({ color: 0xffffff, alpha: 0.025 }));
+          if (isPB) row.addChild(new Graphics().rect(0, 2, 3, ROW_H - 4).fill(0x4ade80));
+          const idxTxt = new Text({ text: `${realIdx + 1}.`, style: { fontFamily: 'monospace', fontSize: 11, fill: '#64748b' } });
+          idxTxt.position.set(10, 9); row.addChild(idxTxt);
+          const timeTxt = new Text({ text: formatSolve(solve), style: { fontFamily: 'monospace', fontSize: 13, fontWeight: 'bold', fill: isDnf ? '#f87171' : isPlus2 ? '#fb923c' : isPB ? '#4ade80' : '#e2e8f0' } });
+          timeTxt.position.set(42, 8); row.addChild(timeTxt);
+          row.addChild(makeMiniBtn('+2', isPlus2, 0xfb923c, PANEL_W - 96, () => { solve.penalty = solve.penalty === 'plus2' ? 'none' : 'plus2'; saveData(); updateStatsUI(); renderSidePanel(); }));
+          row.addChild(makeMiniBtn('DNF', isDnf, 0xf87171, PANEL_W - 68, () => { solve.penalty = solve.penalty === 'dnf' ? 'none' : 'dnf'; saveData(); updateStatsUI(); renderSidePanel(); }));
+          row.addChild(makeMiniBtn('×', false, 0xef4444, PANEL_W - 32, () => { solves.splice(realIdx, 1); saveData(); updateStatsUI(); renderSidePanel(); }));
+          listContainer.addChild(row);
+        }
+      }
+      clampScroll(); renderGraph();
+    }
+    window.addEventListener('wheel', (e) => { if (e.clientX <= PANEL_W) { scrollY += e.deltaY * 0.6; clampScroll(); } }, { passive: true });
+
+    const previewBox = new Container(), previewBg = new Graphics(), previewGfx = new Graphics();
+    previewBox.addChild(previewBg, previewGfx); app.stage.addChild(previewBox);
+    function renderPreview() {
+      previewGfx.clear(); previewBg.clear();
+      const n = currentEvent === '2x2' ? 2 : currentEvent === '3x3' ? 3 : 0;
+      if (n === 0) { previewBox.visible = false; return; }
+      previewBox.visible = true;
+      const cube = applyScrambleToCube(currentScramble, n);
+      const s = n === 3 ? 12 : 16, gap = 2, faceSize = n * s + (n - 1) * gap, pad = 4;
+      previewBg.roundRect(-10, -10, faceSize * 4 + pad * 3 + 20, faceSize * 3 + pad * 2 + 20, 10).fill({ color: 0x0f121b, alpha: 0.9 }).stroke({ width: 1, color: 0x1e2538 });
+      for (const [f, fx, fy] of [['U', 1, 0], ['L', 0, 1], ['F', 1, 1], ['R', 2, 1], ['B', 3, 1], ['D', 1, 2]]) {
+        const ox = fx * (faceSize + pad), oy = fy * (faceSize + pad);
+        for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) previewGfx.roundRect(ox + c * (s + gap), oy + r * (s + gap), s, s, 2).fill(FACE_COLORS[cube[f][r * n + c]]);
+      }
+    }
+
+    const mainStage = new Container(); app.stage.addChild(mainStage);
+    const bgRing = new Graphics(); mainStage.addChild(bgRing);
+    const scrambleText = new Text({ text: '', style: { fontFamily: 'monospace', fontSize: 22, fill: '#cbd5e1', align: 'center', wordWrap: true, wordWrapWidth: 640 } });
+    scrambleText.anchor.set(0.5); scrambleText.eventMode = 'static'; scrambleText.cursor = 'pointer';
+    scrambleText.on('pointerdown', (e) => { e.stopPropagation(); if (navigator.clipboard && currentScramble) { navigator.clipboard.writeText(currentScramble).catch(() => {}); showToast('Scramble copied!'); } });
+    mainStage.addChild(scrambleText);
+    const timerText = new Text({ text: '0.00', style: { fontFamily: 'monospace', fontSize: 108, fontWeight: 'bold', fill: '#f8fafc' } });
+    timerText.anchor.set(0.5); mainStage.addChild(timerText);
+    const statusText = new Text({ text: '', style: { fontFamily: 'sans-serif', fontSize: 14, fontWeight: 'bold', fill: '#38bdf8' } });
+    statusText.anchor.set(0.5); mainStage.addChild(statusText);
+    const statsText = new Text({ text: '', style: { fontFamily: 'sans-serif', fontSize: 16, fill: '#94a3b8' } });
+    statsText.anchor.set(0.5); mainStage.addChild(statsText);
+    const hintText = new Text({ text: 'SPACE: Inspect → Hold & Release: Solve  •  Alt+Z Undo  •  Alt+2 +2  •  Alt+D DNF  •  Alt+N New', style: { fontFamily: 'sans-serif', fontSize: 11, fill: '#475569' } });
+    hintText.anchor.set(0.5); mainStage.addChild(hintText);
+    const particles = [], particleLayer = new Container(); mainStage.addChild(particleLayer);
+
+    function updateStatsUI() {
+      const solves = getCurrentSession().solves, bw = getBestAndWorst(solves);
+      statsText.text = `PB: ${bw.best}   •   Ao5: ${formatAvg(solves, 5)}   •   Ao12: ${formatAvg(solves, 12)}`;
+    }
+    function setScramble(text) {
+      currentScramble = text; scrambleText.text = currentScramble;
+      scrambleText.style.fontSize = currentEvent === 'Mega' ? 14 : ['5x5', '6x6', '7x7'].includes(currentEvent) ? 15 : ['4x4', 'Clock'].includes(currentEvent) ? 18 : 22;
+      scrambleText.style.lineHeight = currentEvent === 'Mega' ? 19 : ['5x5', '6x6', '7x7'].includes(currentEvent) ? 20 : ['4x4', 'Clock'].includes(currentEvent) ? 24 : 29;
+      renderPreview();
+    }
+    function updateScrambleUI() { setScramble(generateScramble(currentEvent)); }
+
+    const backdrop = new Graphics(); backdrop.eventMode = 'static'; backdrop.visible = false;
+    backdrop.on('pointerdown', () => { menuOpen = null; renderDropdowns(); }); app.stage.addChild(backdrop);
+    const dropdownsBar = new Container(); app.stage.addChild(dropdownsBar);
+
+    function buildDropdown(x, label, items, selectedIdx, onSelect, menuId) {
+      const btnW = menuId === 'event' ? 120 : 148, btnH = 36, itemH = 30, isOpen = menuOpen === menuId;
+      const wrap = new Container(); wrap.x = x;
+      const toggle = new Container(); toggle.eventMode = 'static'; toggle.cursor = 'pointer';
+      toggle.addChild(new Graphics().roundRect(0, 0, btnW, btnH, 8).fill(isOpen ? 0x1e293b : 0x151a28).stroke({ width: 1.5, color: isOpen ? 0x38bdf8 : 0x2e374e }));
+      const tLabel = new Text({ text: `${label}  ${isOpen ? '▴' : '▾'}`, style: { fontFamily: 'sans-serif', fontSize: 13, fontWeight: 'bold', fill: '#f1f5f9' } });
+      tLabel.anchor.set(0.5); tLabel.position.set(btnW / 2, btnH / 2); toggle.addChild(tLabel);
+      toggle.on('pointerdown', (e) => { e.stopPropagation(); if (state === 'running' || state === 'inspecting') return; menuOpen = isOpen ? null : menuId; renderDropdowns(); });
+      wrap.addChild(toggle);
+      if (isOpen) {
+        const list = new Container(); list.y = btnH + 6;
+        list.addChild(new Graphics().roundRect(0, 0, btnW, items.length * itemH + 8, 8).fill(0x131724).stroke({ width: 1.5, color: 0x2e374e }));
+        items.forEach((it, idx) => {
+          const isSel = idx === selectedIdx, row = new Container(); row.y = 4 + idx * itemH; row.eventMode = 'static'; row.cursor = 'pointer';
+          const rBg = new Graphics();
+          const paint = (h) => { rBg.clear(); if (isSel) rBg.roundRect(4, 2, btnW - 8, itemH - 4, 5).fill(0x38bdf8); else if (h) rBg.roundRect(4, 2, btnW - 8, itemH - 4, 5).fill(0x232b40); };
+          paint(false);
+          const rTxt = new Text({ text: it, style: { fontFamily: 'sans-serif', fontSize: 13, fontWeight: isSel ? 'bold' : 'normal', fill: isSel ? '#0b0d14' : it.startsWith('+') ? '#4ade80' : '#cbd5e1' } });
+          rTxt.anchor.set(0.5); rTxt.position.set(btnW / 2, itemH / 2); row.addChild(rBg, rTxt);
+          row.on('pointerover', () => paint(true)); row.on('pointerout', () => paint(false));
+          row.on('pointerdown', (e) => { e.stopPropagation(); onSelect(idx); });
+          list.addChild(row);
+        });
+        wrap.addChild(list);
+      }
+      return wrap;
+    }
+    function renderDropdowns() {
+      dropdownsBar.removeChildren(); backdrop.visible = menuOpen !== null;
+      const sessions = eventData[currentEvent].sessions;
+      dropdownsBar.addChild(buildDropdown(-140, currentEvent, EVENTS, EVENTS.indexOf(currentEvent), (idx) => {
+        if (mpInRoom && !mpIsHost) { showToast('Only the host can change the event', '#fb923c'); menuOpen = null; renderDropdowns(); return; }
+        currentEvent = EVENTS[idx]; currentSessionIdx = 0; menuOpen = null; scrollY = 0;
+        timerText.text = '0.00'; timerText.style.fill = '#f8fafc';
+        updateScrambleUI(); updateStatsUI(); renderSidePanel(); renderDropdowns();
+        if (mpInRoom && mpIsHost) mpBroadcastRound();
+      }, 'event'));
+      dropdownsBar.addChild(buildDropdown(-8, getCurrentSession().name, [...sessions.map((s) => s.name), '+ New Session'], currentSessionIdx, (idx) => {
+        if (idx === sessions.length) { sessions.push({ name: `Session ${sessions.length + 1}`, solves: [] }); currentSessionIdx = sessions.length - 1; saveData(); }
+        else currentSessionIdx = idx;
+        menuOpen = null; scrollY = 0; timerText.text = '0.00'; timerText.style.fill = '#f8fafc';
+        updateStatsUI(); renderSidePanel(); renderDropdowns();
+      }, 'session'));
+    }
+
+    function layout() {
+      const w = app.screen.width, h = app.screen.height, mainW = w - PANEL_W, cx = PANEL_W + mainW / 2, cy = h / 2;
+      drawBgGrid();
+      panelBg.clear().rect(0, 0, PANEL_W, h).fill(0x0f121b).moveTo(PANEL_W, 0).lineTo(PANEL_W, h).stroke({ width: 1, color: 0x1e2538 });
+      listDivider.clear().moveTo(12, LIST_TOP - 10).lineTo(PANEL_W - 12, LIST_TOP - 10).stroke({ width: 1, color: 0x1e2538 });
+      listMask.clear().rect(0, LIST_TOP, PANEL_W, getListViewH()).fill(0xffffff);
+      graphBox.position.set(0, h - GRAPH_H); clampScroll(); renderGraph();
+      backdrop.clear().rect(0, 0, w, h).fill({ color: 0x000000, alpha: 0.4 });
+      dropdownsBar.position.set(cx, 18);
+      scrambleText.position.set(cx, Math.max(122, cy - 175));
+      scrambleText.style.wordWrapWidth = Math.max(260, Math.min(mainW - 72, 760));
+      timerText.position.set(cx, cy + 8); statusText.position.set(cx, cy + 82);
+      statsText.position.set(cx, cy + 138); hintText.position.set(cx, h - 22);
+      bgRing.position.set(cx, cy + 8); previewBox.position.set(w - 196, h - 168);
+    }
+
+    function spawnCelebration() {
+      const cx = PANEL_W + (app.screen.width - PANEL_W) / 2, cy = app.screen.height / 2 + 8;
+      for (let i = 0; i < 60; i++) {
+        const p = new Graphics().circle(0, 0, Math.random() * 5 + 2.5).fill([0x4ade80, 0x38bdf8, 0xfacc15, 0xf472b6, 0xa78bfa][i % 5]);
+        p.x = cx; p.y = cy; const a = Math.random() * Math.PI * 2, sp = Math.random() * 9 + 3;
+        particles.push({ sprite: p, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.5, life: 1.0 }); particleLayer.addChild(p);
+      }
+    }
+
+    // --- PeerJS 4-Player Online Mode ---
+    const MAX_PLAYERS = 4;
+    let peer = null, mpIsHost = false, mpInRoom = false, mpConns = [], mpHostConn = null, mpPlayers = {};
+    const mpToggle = document.getElementById('mp-toggle'), mpPanel = document.getElementById('mp-panel');
+    const mpLobby = document.getElementById('mp-lobby'), mpRoom = document.getElementById('mp-room');
+    const mpNameInput = document.getElementById('mp-name'), mpCodeInput = document.getElementById('mp-code-input');
+    const mpCodeLabel = document.getElementById('mp-code-label'), mpCount = document.getElementById('mp-count');
+    const mpPlayersEl = document.getElementById('mp-players'), mpNextBtn = document.getElementById('mp-next-btn'), mpMsg = document.getElementById('mp-msg');
+
+    mpToggle.onclick = () => mpPanel.classList.toggle('open');
+    document.getElementById('mp-host-btn').onclick = () => mpHostParty();
+    document.getElementById('mp-join-btn').onclick = () => mpJoinParty();
+    document.getElementById('mp-leave-btn').onclick = () => mpLeaveParty();
+    mpNextBtn.onclick = () => { if (mpIsHost) mpBroadcastRound(); };
+
+    function makeRoomCode() { return Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[rand(32)]).join(''); }
+    function mpBroadcast(payload) { for (const c of mpConns) if (c.open) c.send(payload); }
+    function mpBroadcastRound() {
+      const scr = generateScramble(currentEvent); setScramble(scr);
+      for (const id of Object.keys(mpPlayers)) { mpPlayers[id].status = 'idle'; mpPlayers[id].lastTime = null; }
+      mpBroadcast({ type: 'ROUND', event: currentEvent, scramble: scr, players: mpPlayers }); mpRenderPlayers();
+    }
+    function mpSendStatus(status, time = null) {
+      if (!mpInRoom || !peer) return;
+      if (mpIsHost) {
+        if (mpPlayers[peer.id]) { mpPlayers[peer.id].status = status; mpPlayers[peer.id].lastTime = time; mpBroadcast({ type: 'PLAYERS', players: mpPlayers }); mpRenderPlayers(); }
+      } else if (mpHostConn?.open) mpHostConn.send({ type: 'STATUS', status, time });
+    }
+    function mpRenderPlayers() {
+      const ids = Object.keys(mpPlayers); mpCount.textContent = `${ids.length}/${MAX_PLAYERS}`; mpPlayersEl.innerHTML = '';
+      for (const id of ids) {
+        const p = mpPlayers[id], row = document.createElement('div'); row.className = 'mp-player';
+        const nm = document.createElement('span'); nm.textContent = p.name + (id === peer?.id ? ' (You)' : '');
+        const st = document.createElement('span'); st.className = 'mp-status ';
+        if (p.status === 'inspecting') { st.className += 'st-inspecting'; st.textContent = 'Inspecting'; }
+        else if (p.status === 'solving') { st.className += 'st-solving'; st.textContent = 'Solving...'; }
+        else if (p.status === 'done') { st.className += p.lastTime === 'DNF' ? 'st-dnf' : 'st-done'; st.textContent = p.lastTime || 'Done'; }
+        else { st.className += 'st-idle'; st.textContent = 'Ready'; }
+        row.append(nm, st); mpPlayersEl.appendChild(row);
+      }
+    }
+    function mpEnterRoomUI(code, isHost) {
+      mpInRoom = true; mpLobby.style.display = 'none'; mpRoom.style.display = 'flex';
+      mpCodeLabel.textContent = code; mpNextBtn.style.display = isHost ? 'block' : 'none';
+      mpToggle.classList.add('live'); mpToggle.textContent = `ROOM: ${code}`;
+    }
+    function mpHostParty() {
+      mpLeaveParty(); const code = makeRoomCode(); mpIsHost = true; mpMsg.textContent = 'Creating party...';
+      peer = new Peer(`pixicube-${code}`);
+      peer.on('open', (id) => {
+        mpPlayers = { [id]: { name: (mpNameInput.value || 'Host').trim(), status: 'idle', lastTime: null } };
+        mpEnterRoomUI(code, true); mpRenderPlayers(); mpMsg.textContent = `Share code ${code} with up to 3 friends.`;
+      });
+      peer.on('error', (err) => { mpMsg.textContent = `Error: ${err.type}`; });
+      peer.on('connection', (conn) => {
+        if (mpConns.length >= MAX_PLAYERS - 1) { conn.on('open', () => { conn.send({ type: 'ERROR', msg: 'Party is full (max 4).' }); setTimeout(() => conn.close(), 200); }); return; }
+        mpConns.push(conn);
+        conn.on('data', (data) => {
+          if (data.type === 'JOIN') {
+            mpPlayers[conn.peer] = { name: data.name, status: 'idle', lastTime: null };
+            mpBroadcast({ type: 'PLAYERS', players: mpPlayers });
+            conn.send({ type: 'ROUND', event: currentEvent, scramble: currentScramble, players: mpPlayers }); mpRenderPlayers();
+          } else if (data.type === 'STATUS' && mpPlayers[conn.peer]) {
+            mpPlayers[conn.peer].status = data.status; mpPlayers[conn.peer].lastTime = data.time;
+            mpBroadcast({ type: 'PLAYERS', players: mpPlayers }); mpRenderPlayers();
+          }
+        });
+        conn.on('close', () => { mpConns = mpConns.filter((c) => c !== conn); delete mpPlayers[conn.peer]; mpBroadcast({ type: 'PLAYERS', players: mpPlayers }); mpRenderPlayers(); });
+      });
+    }
+    function mpJoinParty() {
+      const code = mpCodeInput.value.trim().toUpperCase();
+      if (code.length !== 4) { mpMsg.textContent = 'Enter a 4-letter room code.'; return; }
+      mpLeaveParty(); mpIsHost = false; mpMsg.textContent = `Joining ${code}...`; peer = new Peer();
+      peer.on('open', () => {
+        mpHostConn = peer.connect(`pixicube-${code}`);
+        mpHostConn.on('open', () => { mpHostConn.send({ type: 'JOIN', name: (mpNameInput.value || 'Guest').trim() }); mpEnterRoomUI(code, false); mpMsg.textContent = `Joined room ${code}!`; });
+        mpHostConn.on('data', (data) => {
+          if (data.type === 'ERROR') { mpMsg.textContent = data.msg; mpLeaveParty(); }
+          else if (data.type === 'PLAYERS') { mpPlayers = data.players; mpRenderPlayers(); }
+          else if (data.type === 'ROUND') { currentEvent = data.event; mpPlayers = data.players; setScramble(data.scramble); updateStatsUI(); renderSidePanel(); renderDropdowns(); mpRenderPlayers(); showToast(`New ${currentEvent} round!`); }
+        });
+        mpHostConn.on('close', () => { mpMsg.textContent = 'Host disconnected.'; mpLeaveParty(); });
+      });
+      peer.on('error', (err) => { mpMsg.textContent = `Error: ${err.type}`; });
+    }
+    function mpLeaveParty() {
+      if (peer) { try { peer.destroy(); } catch {} peer = null; }
+      mpConns = []; mpHostConn = null; mpPlayers = {}; mpInRoom = false; mpIsHost = false;
+      mpLobby.style.display = 'block'; mpRoom.style.display = 'none';
+      mpToggle.classList.remove('live'); mpToggle.textContent = 'RACE (4P)';
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement?.tagName === 'INPUT') return;
+      if (e.code === 'Escape') {
+        if (menuOpen) { menuOpen = null; renderDropdowns(); }
+        else if (['inspecting', 'holding', 'ready'].includes(state)) { state = 'idle'; timerText.text = '0.00'; timerText.style.fill = '#f8fafc'; statusText.text = ''; mpSendStatus('idle'); }
+        return;
+      }
+      if (menuOpen || e.repeat) return;
+      if (e.altKey && state === 'idle') {
+        const solves = getCurrentSession().solves;
+        if (e.code === 'KeyN') { e.preventDefault(); if (!mpInRoom || mpIsHost) { if (mpInRoom) mpBroadcastRound(); else updateScrambleUI(); } }
+        else if (e.code === 'KeyZ' && solves.length > 0) { e.preventDefault(); solves.pop(); saveData(); updateStatsUI(); renderSidePanel(); timerText.text = '0.00'; }
+        else if (e.code === 'Digit2' && solves.length > 0) { e.preventDefault(); const l = solves[solves.length - 1]; l.penalty = l.penalty === 'plus2' ? 'none' : 'plus2'; timerText.text = formatSolve(l); timerText.style.fill = l.penalty === 'plus2' ? '#fb923c' : '#f8fafc'; saveData(); updateStatsUI(); renderSidePanel(); }
+        else if (e.code === 'KeyD' && solves.length > 0) { e.preventDefault(); const l = solves[solves.length - 1]; l.penalty = l.penalty === 'dnf' ? 'none' : 'dnf'; timerText.text = formatSolve(l); timerText.style.fill = l.penalty === 'dnf' ? '#f87171' : '#f8fafc'; saveData(); updateStatsUI(); renderSidePanel(); }
+        return;
+      }
+      if (e.code === 'Space') e.preventDefault();
+      if (state === 'running') {
+        const elapsed = performance.now() - startTime; state = 'idle'; justStopped = true; document.body.classList.remove('focus-mode');
+        const solves = getCurrentSession().solves, prevBest = getBestAndWorst(solves).bestMs;
+        const newSolve = { time: elapsed, penalty: inspectionPenalty }; solves.push(newSolve); scrollY = 0; saveData();
+        const isNewPB = getEffectiveTime(newSolve) < prevBest && solves.length > 1, display = formatSolve(newSolve);
+        timerText.text = display; timerText.style.fill = newSolve.penalty === 'dnf' ? '#f87171' : newSolve.penalty === 'plus2' ? '#fb923c' : isNewPB ? '#4ade80' : '#f8fafc';
+        statusText.text = isNewPB ? 'NEW PERSONAL BEST!' : ''; statusText.style.fill = '#4ade80';
+        mpSendStatus('done', display); if (!mpInRoom) updateScrambleUI(); updateStatsUI(); renderSidePanel(); if (isNewPB) spawnCelebration();
+      } else if (state === 'inspecting' && e.code === 'Space') { state = 'holding'; holdStart = performance.now(); timerText.style.fill = '#f87171'; }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (document.activeElement?.tagName === 'INPUT' || menuOpen) return;
+      if (justStopped) { justStopped = false; return; }
+      if (e.code !== 'Space') return;
+      if (state === 'idle') { state = 'inspecting'; inspectionStart = performance.now(); inspectionPenalty = 'none'; statusText.text = 'INSPECTION'; statusText.style.fill = '#38bdf8'; mpSendStatus('inspecting'); }
+      else if (state === 'ready') { state = 'running'; startTime = performance.now(); timerText.style.fill = '#f8fafc'; statusText.text = ''; document.body.classList.add('focus-mode'); mpSendStatus('solving'); }
+      else if (state === 'holding') state = 'inspecting';
+    });
+
+    app.ticker.add((ticker) => {
+      const now = performance.now(), dt = ticker.deltaMS / 1000; bgRing.clear();
+      const targetAlpha = state === 'running' ? 0.08 : 1, lerp = (a, b, t) => a + (b - a) * Math.min(1, t);
+      leftPanel.alpha = lerp(leftPanel.alpha, targetAlpha, dt * 10); dropdownsBar.alpha = lerp(dropdownsBar.alpha, targetAlpha, dt * 10);
+      scrambleText.alpha = lerp(scrambleText.alpha, targetAlpha, dt * 10); statsText.alpha = lerp(statsText.alpha, targetAlpha, dt * 10);
+      hintText.alpha = lerp(hintText.alpha, state === 'running' ? 0 : 1, dt * 10); previewBox.alpha = lerp(previewBox.alpha, targetAlpha, dt * 10);
+      if (copyToastTimer > 0) { copyToastTimer -= dt; if (copyToastTimer <= 0 && state === 'idle') statusText.text = ''; }
+      if (['inspecting', 'holding', 'ready'].includes(state)) {
+        const ie = (now - inspectionStart) / 1000;
+        inspectionPenalty = ie >= 17 ? 'dnf' : ie >= 15 ? 'plus2' : 'none';
+        if (state === 'inspecting') {
+          if (inspectionPenalty === 'dnf') { timerText.text = 'DNF'; timerText.style.fill = '#f87171'; statusText.text = 'OVER 17s (DNF)'; statusText.style.fill = '#f87171'; }
+          else if (inspectionPenalty === 'plus2') { timerText.text = '+2'; timerText.style.fill = '#fb923c'; statusText.text = 'OVER 15s (+2)'; statusText.style.fill = '#fb923c'; }
+          else {
+            const rem = Math.ceil(15 - ie), ringColor = rem <= 3 ? 0xf87171 : rem <= 7 ? 0xfacc15 : 0x38bdf8;
+            timerText.text = `${rem}`; timerText.style.fill = rem <= 3 ? '#f87171' : rem <= 7 ? '#facc15' : '#38bdf8';
+            bgRing.circle(0, 0, 152).stroke({ width: 3, color: 0x1e2538, alpha: 0.7 });
+            bgRing.arc(0, 0, 152, -Math.PI / 2, -Math.PI / 2 + Math.max(0, 1 - ie / 15) * Math.PI * 2).stroke({ width: 7, color: ringColor, cap: 'round' });
+          }
+        } else if (state === 'holding') {
+          bgRing.arc(0, 0, 152, -Math.PI / 2, -Math.PI / 2 + Math.min((now - holdStart) / HOLD_DELAY, 1) * Math.PI * 2).stroke({ width: 7, color: 0xf87171, cap: 'round' });
+          if (now - holdStart >= HOLD_DELAY) { state = 'ready'; timerText.style.fill = '#4ade80'; statusText.text = 'READY — RELEASE TO START'; statusText.style.fill = '#4ade80'; }
+        } else if (state === 'ready') bgRing.circle(0, 0, 152).stroke({ width: 7, color: 0x4ade80 });
+      } else if (state === 'running') {
+        const elapsed = now - startTime; timerText.text = formatMs(elapsed);
+        const ao5Ms = calcAverageMs(getCurrentSession().solves, 5);
+        let ringColor = 0x38bdf8;
+        if (ao5Ms && Number.isFinite(ao5Ms)) { const r = elapsed / ao5Ms; ringColor = r > 1.05 ? 0xf87171 : r > 0.85 ? 0xfacc15 : 0x4ade80; }
+        bgRing.circle(0, 0, 152 + Math.sin(now / 150) * 6).stroke({ width: 3.5, color: ringColor, alpha: 0.45 });
+      }
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i]; p.sprite.x += p.vx; p.sprite.y += p.vy; p.vy += 0.16; p.life -= 0.018 * ticker.deltaTime;
+        p.sprite.alpha = Math.max(0, p.life); if (p.life <= 0) { particleLayer.removeChild(p.sprite); particles.splice(i, 1); }
+      }
+    });
+
+    updateScrambleUI(); updateStatsUI(); renderSidePanel(); renderDropdowns(); layout();
+    window.addEventListener('resize', layout);
+  </script>
+</body>
+</html>
