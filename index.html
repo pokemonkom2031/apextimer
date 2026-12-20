@@ -25,7 +25,7 @@
     #mp-toggle.live { border-color: #4ade80; color: #4ade80; }
 
     #mp-panel {
-      position: fixed; top: 64px; right: 18px; width: 268px;
+      position: fixed; top: 64px; right: 18px; width: 288px;
       background: rgba(15, 18, 27, 0.96);
       border: 1px solid #1e2538; border-radius: 12px;
       padding: 14px; z-index: 20;
@@ -34,35 +34,59 @@
     }
     #mp-panel.open { display: flex; }
     #mp-panel h3 { font-size: 12px; letter-spacing: 1.2px; text-transform: uppercase; color: #38bdf8; }
-    .mp-input {
+    .mp-input, .mp-select {
       width: 100%; padding: 8px 10px; border-radius: 7px;
       border: 1px solid #2e374e; background: #0b0e16;
       color: #f1f5f9; font-size: 13px; outline: none;
     }
-    .mp-input:focus { border-color: #38bdf8; }
-    .mp-row { display: flex; gap: 6px; }
+    .mp-input:focus, .mp-select:focus { border-color: #38bdf8; }
+    .mp-row { display: flex; gap: 6px; align-items: center; }
     .mp-btn {
       flex: 1; padding: 8px 10px; border-radius: 7px; border: none;
       background: #38bdf8; color: #0b0d14; font-weight: 700; font-size: 12px; cursor: pointer;
     }
+    .mp-btn.ready { background: #22c55e; color: #052e16; }
+    .mp-btn.ready.is-ready { background: #1e2538; color: #4ade80; border: 1px solid #4ade80; }
     .mp-btn.secondary { background: #1e2538; color: #e2e8f0; border: 1px solid #2e374e; }
     .mp-btn.danger { background: #ef4444; color: #fff; }
+    .mp-btn:disabled { opacity: 0.4; cursor: not-allowed; }
     #mp-room-badge {
       display: flex; justify-content: space-between; align-items: center;
       padding: 8px 10px; border-radius: 7px; background: #0b0e16;
-      border: 1px solid #2e374e; font-family: monospace; font-size: 15px; font-weight: 700; color: #4ade80;
+      border: 1px solid #2e374e; font-family: monospace; font-size: 14px; font-weight: 700; color: #4ade80;
     }
     #mp-players { display: flex; flex-direction: column; gap: 6px; }
     .mp-player {
       display: flex; justify-content: space-between; align-items: center;
       padding: 7px 9px; border-radius: 7px; background: #141926; font-size: 12px;
+      border: 1px solid transparent;
     }
-    .mp-status { font-family: monospace; font-weight: 700; font-size: 12px; }
+    .mp-player.winner { border-color: #facc15; background: rgba(250, 204, 21, 0.08); }
+    .mp-name-wrap { display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .mp-wins {
+      font-family: monospace; font-size: 10px; font-weight: 700;
+      padding: 1px 5px; border-radius: 99px; background: #1e2538; color: #facc15;
+    }
+    .mp-emote-pop { font-size: 11px; color: #f8fafc; background: #38bdf8; color: #0b0d14; padding: 1px 5px; border-radius: 4px; font-weight: 700; }
+    .mp-status { font-family: monospace; font-weight: 700; font-size: 11px; white-space: nowrap; }
     .st-idle { color: #64748b; }
+    .st-ready { color: #4ade80; }
     .st-inspecting { color: #38bdf8; }
     .st-solving { color: #facc15; }
     .st-done { color: #4ade80; }
     .st-dnf { color: #f87171; }
+    #mp-emotes { display: flex; gap: 5px; }
+    .mp-emote-btn {
+      flex: 1; padding: 5px 0; border-radius: 6px; border: 1px solid #2e374e;
+      background: #141926; color: #e2e8f0; font-size: 11px; font-weight: 700; cursor: pointer;
+    }
+    .mp-emote-btn:hover { background: #1e293b; border-color: #38bdf8; }
+    #mp-banner {
+      display: none; padding: 7px 10px; border-radius: 7px; text-align: center;
+      font-size: 12px; font-weight: 700; background: rgba(250, 204, 21, 0.14);
+      border: 1px solid rgba(250, 204, 21, 0.45); color: #facc15;
+    }
+    #mp-banner.show { display: block; }
     #mp-msg { font-size: 11px; color: #94a3b8; min-height: 14px; }
     body.focus-mode #mp-toggle, body.focus-mode #mp-panel { opacity: 0.08; pointer-events: none; }
   </style>
@@ -82,16 +106,32 @@
         </div>
       </div>
     </div>
+
     <div id="mp-room" style="display:none;flex-direction:column;gap:8px;">
       <div id="mp-room-badge">
         <span id="mp-code-label">----</span>
         <span id="mp-count" style="font-size:11px;color:#94a3b8;">1/4</span>
       </div>
+      <div id="mp-format-row" class="mp-row" style="display:none;">
+        <select id="mp-format" class="mp-select">
+          <option value="0">Format: Endless</option>
+          <option value="3">Format: First to 3</option>
+          <option value="5">Format: First to 5</option>
+        </select>
+      </div>
+      <div id="mp-banner"></div>
       <div id="mp-players"></div>
       <div class="mp-row">
-        <button id="mp-next-btn" class="mp-btn" style="display:none;">Next Round</button>
-        <button id="mp-leave-btn" class="mp-btn danger">Leave</button>
+        <button id="mp-ready-btn" class="mp-btn ready">Ready Up</button>
+        <button id="mp-start-btn" class="mp-btn" style="display:none;" disabled>Start (0/1)</button>
       </div>
+      <div id="mp-emotes">
+        <button class="mp-emote-btn" data-emote="GG">GG</button>
+        <button class="mp-emote-btn" data-emote="🔥">🔥</button>
+        <button class="mp-emote-btn" data-emote="💀">💀</button>
+        <button class="mp-emote-btn" data-emote="WAIT">WAIT</button>
+      </div>
+      <button id="mp-leave-btn" class="mp-btn danger">Leave Party</button>
     </div>
     <div id="mp-msg"></div>
   </div>
@@ -102,6 +142,19 @@
     const app = new Application();
     await app.init({ background: '#0b0d14', resizeTo: window, antialias: true });
     document.body.appendChild(app.canvas);
+
+    // --- Sound helper (Web Audio beeps) ---
+    let audioCtx = null;
+    function beep(freq = 880, dur = 0.08, vol = 0.08) {
+      try {
+        if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+        osc.frequency.value = freq; osc.type = 'sine';
+        gain.gain.value = vol;
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + dur);
+      } catch {}
+    }
 
     const EVENTS = ['3x3', '2x2', '4x4', '5x5', '6x6', '7x7', 'Pyra', 'Mega', 'Skewb', 'Sq-1', 'Clock'];
     const STORAGE_KEY = 'pixi_cuber_timer_v3';
@@ -157,8 +210,7 @@
       for (let row = 0; row < 7; row++) {
         const line = [];
         for (let col = 0; col < 5; col++) { line.push('R' + pick(['++', '--'])); line.push('D' + pick(['++', '--'])); }
-        line.push('U' + pick(['', "'"]));
-        lines.push(line.join(' '));
+        line.push('U' + pick(['', "'"])); lines.push(line.join(' '));
       }
       return lines.join('\n');
     }
@@ -195,16 +247,8 @@
     }
 
     const FACE_COLORS = { U: 0xf8fafc, D: 0xfacc15, F: 0x22c55e, B: 0x3b82f6, L: 0xf97316, R: 0xef4444 };
-    function createSolvedCube(n) {
-      const c = {};
-      for (const f of ['U', 'D', 'F', 'B', 'L', 'R']) c[f] = Array.from({ length: n * n }, () => f);
-      return c;
-    }
-    function rotateFaceCW(arr, n) {
-      const res = new Array(n * n);
-      for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) res[col * n + (n - 1 - r)] = arr[r * n + col];
-      return res;
-    }
+    function createSolvedCube(n) { const c = {}; for (const f of ['U', 'D', 'F', 'B', 'L', 'R']) c[f] = Array.from({ length: n * n }, () => f); return c; }
+    function rotateFaceCW(arr, n) { const res = new Array(n * n); for (let r = 0; r < n; r++) for (let col = 0; col < n; col++) res[col * n + (n - 1 - r)] = arr[r * n + col]; return res; }
     function applyMoveCW(cube, face, n) {
       cube[face] = rotateFaceCW(cube[face], n);
       const last = n - 1;
@@ -217,7 +261,7 @@
       else if (face === 'R') { const t = getCol('U', last); setCol('U', last, getCol('F', last)); setCol('F', last, getCol('D', last)); setCol('D', last, getCol('B', 0).reverse()); setCol('B', 0, t.reverse()); }
       else if (face === 'L') { const t = getCol('U', 0); setCol('U', 0, getCol('B', last).reverse()); setCol('B', last, getCol('D', 0).reverse()); setCol('D', 0, getCol('F', 0)); setCol('F', 0, t); }
       else if (face === 'F') { const t = getRow('U', last); setRow('U', last, getCol('L', last).reverse()); setCol('L', last, getRow('D', 0)); setRow('D', 0, getCol('R', 0).reverse()); setCol('R', 0, t); }
-      else if (face === 'B') { const t = getRow('U', 0); setRow('U', 0, getCol('R', last)); setCol('R', last, getRow('D', last).reverse()); setCol('D', last, getCol('L', 0)); setCol('L', 0, t.reverse()); }
+      else if (face === 'B') { const t = getRow('U', 0); setRow('U', 0, getCol('R', last)); setCol('R', last, getRow('D', last).reverse()); setRow('D', last, getCol('L', 0)); setCol('L', 0, t.reverse()); }
     }
     function applyScrambleToCube(scrambleStr, n) {
       const cube = createSolvedCube(n);
@@ -239,8 +283,7 @@
     function calcAverageMs(solves, n) {
       if (solves.length < n) return null;
       const slice = solves.slice(-n).map(getEffectiveTime).sort((a, b) => a - b);
-      const trim = Math.max(1, Math.ceil(n * 0.05));
-      const trimmed = slice.slice(trim, n - trim);
+      const trim = Math.max(1, Math.ceil(n * 0.05)), trimmed = slice.slice(trim, n - trim);
       return trimmed.includes(Infinity) ? Infinity : trimmed.reduce((a, b) => a + b, 0) / trimmed.length;
     }
     function formatAvg(solves, n) { const ms = calcAverageMs(solves, n); return ms === null ? '--' : formatMs(ms); }
@@ -253,8 +296,8 @@
 
     function exportJSON() {
       const blob = new Blob([JSON.stringify(eventData, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = `apextimer-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      const url = URL.createObjectURL(blob), a = document.createElement('a');
+      a.href = url; a.download = `apextimer-backup-${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a); a.click(); document.body.removeChild(a); URL.revokeObjectURL(url);
       showToast('Backup exported!');
     }
@@ -476,7 +519,7 @@
         currentEvent = EVENTS[idx]; currentSessionIdx = 0; menuOpen = null; scrollY = 0;
         timerText.text = '0.00'; timerText.style.fill = '#f8fafc';
         updateScrambleUI(); updateStatsUI(); renderSidePanel(); renderDropdowns();
-        if (mpInRoom && mpIsHost) mpBroadcastRound();
+        if (mpInRoom && mpIsHost) mpBroadcastState();
       }, 'event'));
       dropdownsBar.addChild(buildDropdown(-8, getCurrentSession().name, [...sessions.map((s) => s.name), '+ New Session'], currentSessionIdx, (idx) => {
         if (idx === sessions.length) { sessions.push({ name: `Session ${sessions.length + 1}`, solves: [] }); currentSessionIdx = sessions.length - 1; saveData(); }
@@ -502,67 +545,222 @@
       bgRing.position.set(cx, cy + 8); previewBox.position.set(w - 196, h - 168);
     }
 
-    function spawnCelebration() {
+    function spawnCelebration(count = 60) {
       const cx = PANEL_W + (app.screen.width - PANEL_W) / 2, cy = app.screen.height / 2 + 8;
-      for (let i = 0; i < 60; i++) {
+      for (let i = 0; i < count; i++) {
         const p = new Graphics().circle(0, 0, Math.random() * 5 + 2.5).fill([0x4ade80, 0x38bdf8, 0xfacc15, 0xf472b6, 0xa78bfa][i % 5]);
         p.x = cx; p.y = cy; const a = Math.random() * Math.PI * 2, sp = Math.random() * 9 + 3;
         particles.push({ sprite: p, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.5, life: 1.0 }); particleLayer.addChild(p);
       }
     }
 
-    // --- PeerJS 4-Player Online Mode ---
+    // --- Upgraded PeerJS 4-Player Online Mode ---
     const MAX_PLAYERS = 4;
-    let peer = null, mpIsHost = false, mpInRoom = false, mpConns = [], mpHostConn = null, mpPlayers = {};
+    let peer = null, mpIsHost = false, mpInRoom = false, mpRoundActive = false, mpTargetWins = 0;
+    let mpConns = [], mpHostConn = null, mpPlayers = {}, mpWinnerId = null, mpAutoTimer = null;
+
     const mpToggle = document.getElementById('mp-toggle'), mpPanel = document.getElementById('mp-panel');
     const mpLobby = document.getElementById('mp-lobby'), mpRoom = document.getElementById('mp-room');
     const mpNameInput = document.getElementById('mp-name'), mpCodeInput = document.getElementById('mp-code-input');
     const mpCodeLabel = document.getElementById('mp-code-label'), mpCount = document.getElementById('mp-count');
-    const mpPlayersEl = document.getElementById('mp-players'), mpNextBtn = document.getElementById('mp-next-btn'), mpMsg = document.getElementById('mp-msg');
+    const mpFormatRow = document.getElementById('mp-format-row'), mpFormatSel = document.getElementById('mp-format');
+    const mpBanner = document.getElementById('mp-banner'), mpPlayersEl = document.getElementById('mp-players');
+    const mpReadyBtn = document.getElementById('mp-ready-btn'), mpStartBtn = document.getElementById('mp-start-btn');
+    const mpMsg = document.getElementById('mp-msg');
 
     mpToggle.onclick = () => mpPanel.classList.toggle('open');
     document.getElementById('mp-host-btn').onclick = () => mpHostParty();
     document.getElementById('mp-join-btn').onclick = () => mpJoinParty();
     document.getElementById('mp-leave-btn').onclick = () => mpLeaveParty();
-    mpNextBtn.onclick = () => { if (mpIsHost) mpBroadcastRound(); };
+    mpFormatSel.onchange = () => { if (mpIsHost) { mpTargetWins = Number(mpFormatSel.value); mpBroadcastState(); } };
+    mpReadyBtn.onclick = () => mpToggleReady();
+    mpStartBtn.onclick = () => { if (mpIsHost) mpStartRoundForAll(); };
+    document.querySelectorAll('.mp-emote-btn').forEach((btn) => {
+      btn.onclick = () => mpSendEmote(btn.dataset.emote);
+    });
 
     function makeRoomCode() { return Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[rand(32)]).join(''); }
     function mpBroadcast(payload) { for (const c of mpConns) if (c.open) c.send(payload); }
-    function mpBroadcastRound() {
-      const scr = generateScramble(currentEvent); setScramble(scr);
-      for (const id of Object.keys(mpPlayers)) { mpPlayers[id].status = 'idle'; mpPlayers[id].lastTime = null; }
-      mpBroadcast({ type: 'ROUND', event: currentEvent, scramble: scr, players: mpPlayers }); mpRenderPlayers();
+    function mpBroadcastState(banner = '') {
+      mpBroadcast({ type: 'STATE', players: mpPlayers, targetWins: mpTargetWins, roundActive: mpRoundActive, winnerId: mpWinnerId, banner, event: currentEvent });
+      mpRenderPlayers();
+      if (banner) { mpBanner.textContent = banner; mpBanner.classList.add('show'); }
+      else { mpBanner.classList.remove('show'); }
     }
-    function mpSendStatus(status, time = null) {
-      if (!mpInRoom || !peer) return;
+
+    function mpShowBanner(text) {
+      if (text) { mpBanner.textContent = text; mpBanner.classList.add('show'); }
+      else { mpBanner.classList.remove('show'); }
+    }
+
+    function mpToggleReady() {
+      if (!mpInRoom || !peer || mpRoundActive) return;
       if (mpIsHost) {
-        if (mpPlayers[peer.id]) { mpPlayers[peer.id].status = status; mpPlayers[peer.id].lastTime = time; mpBroadcast({ type: 'PLAYERS', players: mpPlayers }); mpRenderPlayers(); }
-      } else if (mpHostConn?.open) mpHostConn.send({ type: 'STATUS', status, time });
-    }
-    function mpRenderPlayers() {
-      const ids = Object.keys(mpPlayers); mpCount.textContent = `${ids.length}/${MAX_PLAYERS}`; mpPlayersEl.innerHTML = '';
-      for (const id of ids) {
-        const p = mpPlayers[id], row = document.createElement('div'); row.className = 'mp-player';
-        const nm = document.createElement('span'); nm.textContent = p.name + (id === peer?.id ? ' (You)' : '');
-        const st = document.createElement('span'); st.className = 'mp-status ';
-        if (p.status === 'inspecting') { st.className += 'st-inspecting'; st.textContent = 'Inspecting'; }
-        else if (p.status === 'solving') { st.className += 'st-solving'; st.textContent = 'Solving...'; }
-        else if (p.status === 'done') { st.className += p.lastTime === 'DNF' ? 'st-dnf' : 'st-done'; st.textContent = p.lastTime || 'Done'; }
-        else { st.className += 'st-idle'; st.textContent = 'Ready'; }
-        row.append(nm, st); mpPlayersEl.appendChild(row);
+        const me = mpPlayers[peer.id]; if (!me) return;
+        me.ready = !me.ready;
+        me.status = me.ready ? 'ready' : 'idle';
+        mpBroadcastState();
+      } else if (mpHostConn?.open) {
+        const me = mpPlayers[peer.id];
+        const nextReady = !(me?.ready);
+        mpHostConn.send({ type: 'READY', ready: nextReady });
       }
     }
+
+    function mpSendEmote(emote) {
+      if (!mpInRoom || !peer) return;
+      if (mpIsHost) {
+        mpApplyEmote(peer.id, emote);
+        mpBroadcast({ type: 'EMOTE', id: peer.id, emote });
+      } else if (mpHostConn?.open) {
+        mpHostConn.send({ type: 'EMOTE', emote });
+      }
+    }
+    function mpApplyEmote(id, emote) {
+      if (!mpPlayers[id]) return;
+      mpPlayers[id].emote = emote;
+      mpRenderPlayers();
+      setTimeout(() => {
+        if (mpPlayers[id] && mpPlayers[id].emote === emote) { mpPlayers[id].emote = ''; mpRenderPlayers(); }
+      }, 2500);
+    }
+
+    function mpStartInspectionNow() {
+      if (state === 'running') return;
+      state = 'inspecting';
+      inspectionStart = performance.now();
+      inspectionPenalty = 'none';
+      statusText.text = 'INSPECTION (GO!)';
+      statusText.style.fill = '#38bdf8';
+      beep(920, 0.1, 0.09);
+      mpSendStatus('inspecting', null, null);
+    }
+
+    function mpStartRoundForAll() {
+      if (!mpIsHost) return;
+      if (mpAutoTimer) { clearTimeout(mpAutoTimer); mpAutoTimer = null; }
+      const scr = generateScramble(currentEvent);
+      mpRoundActive = true; mpWinnerId = null;
+      for (const id of Object.keys(mpPlayers)) {
+        mpPlayers[id].ready = false;
+        mpPlayers[id].status = 'inspecting';
+        mpPlayers[id].lastTime = null;
+        mpPlayers[id].lastMs = null;
+      }
+      setScramble(scr);
+      mpBroadcast({ type: 'START_ROUND', event: currentEvent, scramble: scr, players: mpPlayers, targetWins: mpTargetWins });
+      mpShowBanner('');
+      mpRenderPlayers();
+      mpStartInspectionNow();
+    }
+
+    function mpCheckRoundEnd() {
+      if (!mpIsHost || !mpRoundActive) return;
+      const ids = Object.keys(mpPlayers);
+      if (ids.length === 0) return;
+      const allDone = ids.every((id) => mpPlayers[id].status === 'done');
+      if (!allDone) return;
+
+      mpRoundActive = false;
+      let bestId = null, bestMs = Infinity;
+      for (const id of ids) {
+        const ms = mpPlayers[id].lastMs;
+        if (typeof ms === 'number' && Number.isFinite(ms) && ms < bestMs) { bestMs = ms; bestId = id; }
+      }
+      let banner = 'Round finished! No valid times.';
+      if (bestId) {
+        mpWinnerId = bestId;
+        mpPlayers[bestId].wins = (mpPlayers[bestId].wins || 0) + 1;
+        banner = `🏆 ${mpPlayers[bestId].name} won (${mpPlayers[bestId].lastTime})!`;
+        if (mpTargetWins > 0 && mpPlayers[bestId].wins >= mpTargetWins) {
+          banner = `👑 ${mpPlayers[bestId].name} WINS THE MATCH (${mpPlayers[bestId].wins}-${mpTargetWins})!`;
+          spawnCelebration(100);
+          beep(1046, 0.25, 0.1);
+          for (const id of ids) mpPlayers[id].wins = 0;
+        }
+      }
+      mpBroadcastState(banner);
+      mpAutoTimer = setTimeout(() => {
+        if (!mpInRoom || mpRoundActive) return;
+        for (const id of Object.keys(mpPlayers)) { mpPlayers[id].status = 'idle'; mpPlayers[id].ready = false; }
+        mpBroadcastState('Ready up for the next round!');
+      }, 3000);
+    }
+
+    function mpSendStatus(status, time = null, ms = null) {
+      if (!mpInRoom || !peer) return;
+      if (mpIsHost) {
+        if (mpPlayers[peer.id]) {
+          mpPlayers[peer.id].status = status;
+          mpPlayers[peer.id].lastTime = time;
+          mpPlayers[peer.id].lastMs = ms;
+          mpBroadcastState(mpBanner.classList.contains('show') ? mpBanner.textContent : '');
+          mpCheckRoundEnd();
+        }
+      } else if (mpHostConn?.open) {
+        mpHostConn.send({ type: 'STATUS', status, time, ms });
+      }
+    }
+
+    function mpRenderPlayers() {
+      const ids = Object.keys(mpPlayers);
+      mpCount.textContent = `${ids.length}/${MAX_PLAYERS}`;
+      mpPlayersEl.innerHTML = '';
+      let readyCount = 0;
+
+      for (const id of ids) {
+        const p = mpPlayers[id];
+        if (p.ready) readyCount++;
+        const row = document.createElement('div');
+        row.className = 'mp-player' + (id === mpWinnerId ? ' winner' : '');
+
+        const left = document.createElement('div'); left.className = 'mp-name-wrap';
+        const nm = document.createElement('span'); nm.textContent = p.name + (id === peer?.id ? ' (You)' : '');
+        const wins = document.createElement('span'); wins.className = 'mp-wins'; wins.textContent = `${p.wins || 0}W`;
+        left.append(nm, wins);
+        if (p.emote) {
+          const em = document.createElement('span'); em.className = 'mp-emote-pop'; em.textContent = p.emote; left.append(em);
+        }
+
+        const st = document.createElement('span'); st.className = 'mp-status ';
+        if (p.status === 'ready') { st.className += 'st-ready'; st.textContent = 'READY ✓'; }
+        else if (p.status === 'inspecting') { st.className += 'st-inspecting'; st.textContent = 'Inspecting'; }
+        else if (p.status === 'solving') { st.className += 'st-solving'; st.textContent = 'Solving...'; }
+        else if (p.status === 'done') { st.className += p.lastTime === 'DNF' ? 'st-dnf' : 'st-done'; st.textContent = p.lastTime || 'Done'; }
+        else { st.className += 'st-idle'; st.textContent = 'Not Ready'; }
+
+        row.append(left, st);
+        mpPlayersEl.appendChild(row);
+      }
+
+      const me = mpPlayers[peer?.id];
+      mpReadyBtn.classList.toggle('is-ready', Boolean(me?.ready));
+      mpReadyBtn.textContent = me?.ready ? 'Unready' : 'Ready Up';
+      mpReadyBtn.disabled = mpRoundActive;
+
+      if (mpIsHost) {
+        mpStartBtn.style.display = 'block';
+        const allReady = ids.length > 0 && readyCount === ids.length && !mpRoundActive;
+        mpStartBtn.disabled = !allReady;
+        mpStartBtn.textContent = mpRoundActive ? 'In Round...' : allReady ? 'START ROUND' : `Start (${readyCount}/${ids.length})`;
+      } else {
+        mpStartBtn.style.display = 'none';
+      }
+    }
+
     function mpEnterRoomUI(code, isHost) {
       mpInRoom = true; mpLobby.style.display = 'none'; mpRoom.style.display = 'flex';
-      mpCodeLabel.textContent = code; mpNextBtn.style.display = isHost ? 'block' : 'none';
+      mpCodeLabel.textContent = code;
+      mpFormatRow.style.display = isHost ? 'flex' : 'none';
       mpToggle.classList.add('live'); mpToggle.textContent = `ROOM: ${code}`;
     }
+
     function mpHostParty() {
       mpLeaveParty(); const code = makeRoomCode(); mpIsHost = true; mpMsg.textContent = 'Creating party...';
       peer = new Peer(`pixicube-${code}`);
       peer.on('open', (id) => {
-        mpPlayers = { [id]: { name: (mpNameInput.value || 'Host').trim(), status: 'idle', lastTime: null } };
-        mpEnterRoomUI(code, true); mpRenderPlayers(); mpMsg.textContent = `Share code ${code} with up to 3 friends.`;
+        mpPlayers = { [id]: { name: (mpNameInput.value || 'Host').trim(), status: 'idle', ready: false, wins: 0, lastTime: null, lastMs: null, emote: '' } };
+        mpEnterRoomUI(code, true); mpRenderPlayers(); mpMsg.textContent = `Share code ${code}. Everyone Ready Up to start!`;
       });
       peer.on('error', (err) => { mpMsg.textContent = `Error: ${err.type}`; });
       peer.on('connection', (conn) => {
@@ -570,51 +768,74 @@
         mpConns.push(conn);
         conn.on('data', (data) => {
           if (data.type === 'JOIN') {
-            mpPlayers[conn.peer] = { name: data.name, status: 'idle', lastTime: null };
-            mpBroadcast({ type: 'PLAYERS', players: mpPlayers });
-            conn.send({ type: 'ROUND', event: currentEvent, scramble: currentScramble, players: mpPlayers }); mpRenderPlayers();
+            mpPlayers[conn.peer] = { name: data.name, status: 'idle', ready: false, wins: 0, lastTime: null, lastMs: null, emote: '' };
+            mpBroadcastState();
+          } else if (data.type === 'READY' && mpPlayers[conn.peer] && !mpRoundActive) {
+            mpPlayers[conn.peer].ready = Boolean(data.ready);
+            mpPlayers[conn.peer].status = data.ready ? 'ready' : 'idle';
+            mpBroadcastState();
           } else if (data.type === 'STATUS' && mpPlayers[conn.peer]) {
-            mpPlayers[conn.peer].status = data.status; mpPlayers[conn.peer].lastTime = data.time;
-            mpBroadcast({ type: 'PLAYERS', players: mpPlayers }); mpRenderPlayers();
+            mpPlayers[conn.peer].status = data.status;
+            mpPlayers[conn.peer].lastTime = data.time;
+            mpPlayers[conn.peer].lastMs = data.ms;
+            mpBroadcastState(mpBanner.classList.contains('show') ? mpBanner.textContent : '');
+            mpCheckRoundEnd();
+          } else if (data.type === 'EMOTE' && mpPlayers[conn.peer]) {
+            mpApplyEmote(conn.peer, data.emote);
+            mpBroadcast({ type: 'EMOTE', id: conn.peer, emote: data.emote });
           }
         });
-        conn.on('close', () => { mpConns = mpConns.filter((c) => c !== conn); delete mpPlayers[conn.peer]; mpBroadcast({ type: 'PLAYERS', players: mpPlayers }); mpRenderPlayers(); });
+        conn.on('close', () => {
+          mpConns = mpConns.filter((c) => c !== conn); delete mpPlayers[conn.peer]; mpBroadcastState(); mpCheckRoundEnd();
+        });
       });
     }
+
     function mpJoinParty() {
       const code = mpCodeInput.value.trim().toUpperCase();
       if (code.length !== 4) { mpMsg.textContent = 'Enter a 4-letter room code.'; return; }
       mpLeaveParty(); mpIsHost = false; mpMsg.textContent = `Joining ${code}...`; peer = new Peer();
       peer.on('open', () => {
         mpHostConn = peer.connect(`pixicube-${code}`);
-        mpHostConn.on('open', () => { mpHostConn.send({ type: 'JOIN', name: (mpNameInput.value || 'Guest').trim() }); mpEnterRoomUI(code, false); mpMsg.textContent = `Joined room ${code}!`; });
+        mpHostConn.on('open', () => { mpHostConn.send({ type: 'JOIN', name: (mpNameInput.value || 'Guest').trim() }); mpEnterRoomUI(code, false); mpMsg.textContent = `Joined ${code}! Click Ready Up.`; });
         mpHostConn.on('data', (data) => {
           if (data.type === 'ERROR') { mpMsg.textContent = data.msg; mpLeaveParty(); }
-          else if (data.type === 'PLAYERS') { mpPlayers = data.players; mpRenderPlayers(); }
-          else if (data.type === 'ROUND') { currentEvent = data.event; mpPlayers = data.players; setScramble(data.scramble); updateStatsUI(); renderSidePanel(); renderDropdowns(); mpRenderPlayers(); showToast(`New ${currentEvent} round!`); }
+          else if (data.type === 'STATE') {
+            mpPlayers = data.players; mpTargetWins = data.targetWins; mpRoundActive = data.roundActive; mpWinnerId = data.winnerId;
+            if (data.event && data.event !== currentEvent) { currentEvent = data.event; updateStatsUI(); renderSidePanel(); renderDropdowns(); }
+            mpShowBanner(data.banner); mpRenderPlayers();
+          } else if (data.type === 'START_ROUND') {
+            currentEvent = data.event; mpPlayers = data.players; mpTargetWins = data.targetWins; mpRoundActive = true; mpWinnerId = null;
+            setScramble(data.scramble); updateStatsUI(); renderSidePanel(); renderDropdowns(); mpShowBanner(''); mpRenderPlayers();
+            mpStartInspectionNow();
+          } else if (data.type === 'EMOTE') {
+            mpApplyEmote(data.id, data.emote);
+          }
         });
         mpHostConn.on('close', () => { mpMsg.textContent = 'Host disconnected.'; mpLeaveParty(); });
       });
       peer.on('error', (err) => { mpMsg.textContent = `Error: ${err.type}`; });
     }
+
     function mpLeaveParty() {
+      if (mpAutoTimer) { clearTimeout(mpAutoTimer); mpAutoTimer = null; }
       if (peer) { try { peer.destroy(); } catch {} peer = null; }
-      mpConns = []; mpHostConn = null; mpPlayers = {}; mpInRoom = false; mpIsHost = false;
-      mpLobby.style.display = 'block'; mpRoom.style.display = 'none';
+      mpConns = []; mpHostConn = null; mpPlayers = {}; mpInRoom = false; mpIsHost = false; mpRoundActive = false; mpWinnerId = null;
+      mpLobby.style.display = 'block'; mpRoom.style.display = 'none'; mpShowBanner('');
       mpToggle.classList.remove('live'); mpToggle.textContent = 'RACE (4P)';
     }
 
     window.addEventListener('keydown', (e) => {
-      if (document.activeElement?.tagName === 'INPUT') return;
+      if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'SELECT') return;
       if (e.code === 'Escape') {
         if (menuOpen) { menuOpen = null; renderDropdowns(); }
-        else if (['inspecting', 'holding', 'ready'].includes(state)) { state = 'idle'; timerText.text = '0.00'; timerText.style.fill = '#f8fafc'; statusText.text = ''; mpSendStatus('idle'); }
+        else if (['inspecting', 'holding', 'ready'].includes(state)) { state = 'idle'; timerText.text = '0.00'; timerText.style.fill = '#f8fafc'; statusText.text = ''; mpSendStatus('idle', null, null); }
         return;
       }
       if (menuOpen || e.repeat) return;
       if (e.altKey && state === 'idle') {
         const solves = getCurrentSession().solves;
-        if (e.code === 'KeyN') { e.preventDefault(); if (!mpInRoom || mpIsHost) { if (mpInRoom) mpBroadcastRound(); else updateScrambleUI(); } }
+        if (e.code === 'KeyN') { e.preventDefault(); if (!mpInRoom) updateScrambleUI(); }
         else if (e.code === 'KeyZ' && solves.length > 0) { e.preventDefault(); solves.pop(); saveData(); updateStatsUI(); renderSidePanel(); timerText.text = '0.00'; }
         else if (e.code === 'Digit2' && solves.length > 0) { e.preventDefault(); const l = solves[solves.length - 1]; l.penalty = l.penalty === 'plus2' ? 'none' : 'plus2'; timerText.text = formatSolve(l); timerText.style.fill = l.penalty === 'plus2' ? '#fb923c' : '#f8fafc'; saveData(); updateStatsUI(); renderSidePanel(); }
         else if (e.code === 'KeyD' && solves.length > 0) { e.preventDefault(); const l = solves[solves.length - 1]; l.penalty = l.penalty === 'dnf' ? 'none' : 'dnf'; timerText.text = formatSolve(l); timerText.style.fill = l.penalty === 'dnf' ? '#f87171' : '#f8fafc'; saveData(); updateStatsUI(); renderSidePanel(); }
@@ -625,19 +846,26 @@
         const elapsed = performance.now() - startTime; state = 'idle'; justStopped = true; document.body.classList.remove('focus-mode');
         const solves = getCurrentSession().solves, prevBest = getBestAndWorst(solves).bestMs;
         const newSolve = { time: elapsed, penalty: inspectionPenalty }; solves.push(newSolve); scrollY = 0; saveData();
-        const isNewPB = getEffectiveTime(newSolve) < prevBest && solves.length > 1, display = formatSolve(newSolve);
+        const eff = getEffectiveTime(newSolve), isNewPB = eff < prevBest && solves.length > 1, display = formatSolve(newSolve);
         timerText.text = display; timerText.style.fill = newSolve.penalty === 'dnf' ? '#f87171' : newSolve.penalty === 'plus2' ? '#fb923c' : isNewPB ? '#4ade80' : '#f8fafc';
         statusText.text = isNewPB ? 'NEW PERSONAL BEST!' : ''; statusText.style.fill = '#4ade80';
-        mpSendStatus('done', display); if (!mpInRoom) updateScrambleUI(); updateStatsUI(); renderSidePanel(); if (isNewPB) spawnCelebration();
+        mpSendStatus('done', display, Number.isFinite(eff) ? eff : Infinity);
+        if (!mpInRoom) updateScrambleUI();
+        updateStatsUI(); renderSidePanel(); if (isNewPB) spawnCelebration(60);
       } else if (state === 'inspecting' && e.code === 'Space') { state = 'holding'; holdStart = performance.now(); timerText.style.fill = '#f87171'; }
     });
     window.addEventListener('keyup', (e) => {
-      if (document.activeElement?.tagName === 'INPUT' || menuOpen) return;
+      if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'SELECT' || menuOpen) return;
       if (justStopped) { justStopped = false; return; }
       if (e.code !== 'Space') return;
-      if (state === 'idle') { state = 'inspecting'; inspectionStart = performance.now(); inspectionPenalty = 'none'; statusText.text = 'INSPECTION'; statusText.style.fill = '#38bdf8'; mpSendStatus('inspecting'); }
-      else if (state === 'ready') { state = 'running'; startTime = performance.now(); timerText.style.fill = '#f8fafc'; statusText.text = ''; document.body.classList.add('focus-mode'); mpSendStatus('solving'); }
-      else if (state === 'holding') state = 'inspecting';
+      if (state === 'idle') {
+        if (mpInRoom && !mpRoundActive) { showToast('Wait for host to start the round!', '#fb923c'); return; }
+        state = 'inspecting'; inspectionStart = performance.now(); inspectionPenalty = 'none'; statusText.text = 'INSPECTION'; statusText.style.fill = '#38bdf8';
+        mpSendStatus('inspecting', null, null);
+      } else if (state === 'ready') {
+        state = 'running'; startTime = performance.now(); timerText.style.fill = '#f8fafc'; statusText.text = ''; document.body.classList.add('focus-mode');
+        mpSendStatus('solving', null, null);
+      } else if (state === 'holding') state = 'inspecting';
     });
 
     app.ticker.add((ticker) => {
